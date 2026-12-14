@@ -36,7 +36,11 @@ func describeCode(code string) string {
 	case "lumia_unreachable":
 		return "the plugin could not reach Lumia's API on the streaming PC (is the Developer API enabled?)"
 	case "bad_target":
-		return "the plugin does not support this connection type"
+		return "the 2-PC Bridge plugin on the streaming PC is too old for extra ports — update it to 1.1 or newer"
+	case "port_not_allowed":
+		return "this port is not in the plugin's \"Extra Ports Games May Reach\" list on the streaming PC"
+	case "port_unreachable":
+		return "nothing is answering on that port on the streaming PC (is the program or plugin that uses it running?)"
 	case "timeout":
 		return "the plugin timed out waiting for the handshake"
 	default:
@@ -93,6 +97,8 @@ type PingResult struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Latency int64  `json:"latencyMs"`
+	// Extra holds the plugin's extra ports and whether each answers; nil for 1.0 plugins.
+	Extra map[int]bool `json:"extra"`
 }
 
 func ping(c Config) (PingResult, error) {
@@ -117,6 +123,14 @@ func ping(c Config) (PingResult, error) {
 			res.Name = v
 		case "version":
 			res.Version = v
+		case "extra":
+			res.Extra = map[int]bool{}
+			for _, item := range strings.Split(v, ",") {
+				ps, state, ok := strings.Cut(item, ":")
+				if p, err := strconv.Atoi(ps); ok && err == nil {
+					res.Extra[p] = state == "up"
+				}
+			}
 		}
 	}
 	return res, nil

@@ -8,29 +8,57 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-type Listener struct {
-	Name   string
+type route struct {
+	Port   int
 	Target string
-	Port   func(Config) int
-	Active func(Config) bool
+}
 
-	mu        sync.Mutex
+func (r route) label() string {
+	switch r.Target {
+	case "http":
+		return "Lumia API"
+	case "https":
+		return "Lumia HTTPS API"
+	}
+	if r.Port == 39250 {
+		return "Stream Board Games plugin"
+	}
+	return "extra port"
+}
+
+func desiredRoutes(c Config) map[int]route {
+	out := map[int]route{c.LocalHTTPPort: {c.LocalHTTPPort, "http"}}
+	if c.ForwardHTTPS {
+		out[c.LocalHTTPSPort] = route{c.LocalHTTPSPort, "https"}
+	}
+	for _, p := range c.ExtraPorts {
+		if _, taken := out[p]; !taken {
+			out[p] = route{p, "port:" + strconv.Itoa(p)}
+		}
+	}
+	return out
+}
+
+type portListener struct {
+	route     route
 	listeners []net.Listener
-	bound     int
-	bindErr   string
 }
 
 type Bridge struct {
 	store  *ConfigStore
 	logger *Logger
-	http   *Listener
-	https  *Listener
+
+	mu       sync.Mutex
+	bound    map[int]*portListener
+	bindErrs map[int]string
 
 	activeConns  atomic.Int64
 	totalConns   atomic.Int64
@@ -38,63 +66,73 @@ type Bridge struct {
 	lastActivity atomic.Int64
 
 	onChange func()
+	kick     chan struct{}
 }
 
 func NewBridge(store *ConfigStore, logger *Logger) *Bridge {
-	b := &Bridge{store: store, logger: logger}
-	b.http = &Listener{
-		Name: "HTTP/WebSocket", Target: "http",
-		Port:   func(c Config) int { return c.LocalHTTPPort },
-		Active: func(Config) bool { return true },
+	return &Bridge{
+		store:    store,
+		logger:   logger,
+		bound:    map[int]*portListener{},
+		bindErrs: map[int]string{},
+		kick:     make(chan struct{}, 1),
 	}
-	b.https = &Listener{
-		Name: "HTTPS/WSS", Target: "https",
-		Port:   func(c Config) int { return c.LocalHTTPSPort },
-		Active: func(c Config) bool { return c.ForwardHTTPS },
-	}
-	return b
 }
 
-func (b *Bridge) Start() {
-	go b.keepBound(b.http)
-	go b.keepBound(b.https)
-}
+func (b *Bridge) Start() { go b.manage() }
 
+// Rebind applies changed ports right away instead of waiting for the next retry tick.
 func (b *Bridge) Rebind() {
-	b.closeListener(b.http)
-	b.closeListener(b.https)
-}
-
-func (b *Bridge) closeListener(l *Listener) {
-	l.mu.Lock()
-	for _, ln := range l.listeners {
-		ln.Close()
+	select {
+	case b.kick <- struct{}{}:
+	default:
 	}
-	l.listeners = nil
-	l.bound = 0
-	l.mu.Unlock()
 }
 
-// keepBound retries binding forever so the bridge recovers when a local Lumia install releases the port.
-func (b *Bridge) keepBound(l *Listener) {
+// manage keeps the bound ports in line with the settings and retries ports that are busy,
+// so the bridge recovers by itself when a local Lumia install releases its port.
+func (b *Bridge) manage() {
 	for {
-		cfg := b.store.Get()
-		l.mu.Lock()
-		needBind := l.listeners == nil && l.Active(cfg)
-		l.mu.Unlock()
-		if needBind {
-			b.bind(l, cfg)
+		want := desiredRoutes(b.store.Get())
+		b.mu.Lock()
+		for port, pl := range b.bound {
+			if r, ok := want[port]; !ok || r != pl.route {
+				for _, ln := range pl.listeners {
+					ln.Close()
+				}
+				delete(b.bound, port)
+				b.logger.Printf("Stopped listening on localhost:%d", port)
+			}
 		}
-		time.Sleep(2 * time.Second)
+		for port := range b.bindErrs {
+			if _, ok := want[port]; !ok {
+				delete(b.bindErrs, port)
+			}
+		}
+		var missing []route
+		for port, r := range want {
+			if _, ok := b.bound[port]; !ok {
+				missing = append(missing, r)
+			}
+		}
+		b.mu.Unlock()
+		sort.Slice(missing, func(i, j int) bool { return missing[i].Port < missing[j].Port })
+		for _, r := range missing {
+			b.bind(r)
+		}
+		b.changed()
+		select {
+		case <-b.kick:
+		case <-time.After(2 * time.Second):
+		}
 	}
 }
 
-func (b *Bridge) bind(l *Listener, cfg Config) {
-	port := l.Port(cfg)
+func (b *Bridge) bind(r route) {
 	var lns []net.Listener
 	var firstErr error
 	for _, host := range []string{"127.0.0.1", "::1"} {
-		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(r.Port)))
 		if err != nil {
 			if host == "127.0.0.1" {
 				firstErr = err
@@ -103,33 +141,36 @@ func (b *Bridge) bind(l *Listener, cfg Config) {
 		}
 		lns = append(lns, ln)
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if firstErr != nil {
 		for _, ln := range lns {
 			ln.Close()
 		}
-		msg := fmt.Sprintf("port %d is in use — is Lumia Stream (or another app) running on this PC?", port)
-		if l.bindErr != msg {
-			b.logger.Printf("ERROR %s listener: %s", l.Name, msg)
-			l.bindErr = msg
-			b.changed()
+		who := "another app"
+		switch r.label() {
+		case "Lumia API", "Lumia HTTPS API":
+			who = "Lumia Stream (or another app)"
+		case "Stream Board Games plugin":
+			who = "Lumia Stream with the Stream Board Games plugin (or another app)"
+		}
+		msg := fmt.Sprintf("port %d (%s) is in use — is %s running on this PC?", r.Port, r.label(), who)
+		if b.bindErrs[r.Port] != msg {
+			b.logger.Printf("ERROR %s", msg)
+			b.bindErrs[r.Port] = msg
 		}
 		return
 	}
-	l.listeners = lns
-	l.bound = port
-	if l.bindErr != "" {
-		l.bindErr = ""
-	}
-	b.logger.Printf("Listening for games on localhost:%d (%s)", port, l.Name)
-	b.changed()
+	delete(b.bindErrs, r.Port)
+	pl := &portListener{route: r, listeners: lns}
+	b.bound[r.Port] = pl
+	b.logger.Printf("Listening for games on localhost:%d (%s)", r.Port, r.label())
 	for _, ln := range lns {
-		go b.acceptLoop(l, ln)
+		go b.acceptLoop(r, ln)
 	}
 }
 
-func (b *Bridge) acceptLoop(l *Listener, ln net.Listener) {
+func (b *Bridge) acceptLoop(r route, ln net.Listener) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -138,7 +179,7 @@ func (b *Bridge) acceptLoop(l *Listener, ln net.Listener) {
 			}
 			continue
 		}
-		go b.handle(l, conn)
+		go b.handle(r, conn)
 	}
 }
 
@@ -148,20 +189,21 @@ func (b *Bridge) changed() {
 	}
 }
 
-func (b *Bridge) handle(l *Listener, client net.Conn) {
+func (b *Bridge) handle(r route, client net.Conn) {
 	defer client.Close()
+	plainHTTP := r.Target != "https"
 	cfg := b.store.Get()
 	if !cfg.Ready() {
-		b.logger.Printf("A game tried to connect, but the bridge is not set up yet (open the settings).")
-		if l.Target == "http" {
+		b.logger.Printf("A game tried to connect on port %d, but the bridge is not set up yet (open the settings).", r.Port)
+		if plainHTTP {
 			writeHTTPError(client, "2-PC Bridge is not set up yet. Open its settings on the gaming PC.")
 		}
 		return
 	}
-	remote, reader, err := openTunnel(cfg, l.Target)
+	remote, reader, err := openTunnel(cfg, r.Target)
 	if err != nil {
-		b.logger.Printf("ERROR forwarding a game connection: %v", err)
-		if l.Target == "http" {
+		b.logger.Printf("ERROR forwarding a game connection on port %d (%s): %v", r.Port, r.label(), err)
+		if plainHTTP {
 			writeHTTPError(client, "2-PC Bridge: "+err.Error())
 		}
 		return
@@ -187,8 +229,9 @@ func (b *Bridge) handle(l *Listener, client net.Conn) {
 	}()
 
 	var src io.Reader = client
-	if l.Target == "http" {
-		src = &sniffer{r: client, onRequest: b.onRequest}
+	if plainHTTP {
+		port := r.Port
+		src = &sniffer{r: client, onRequest: func(m, p string) { b.onRequest(port, m, p) }}
 	}
 	_, _ = io.Copy(remote, src)
 	if tcp, ok := remote.(*net.TCPConn); ok {
@@ -202,19 +245,19 @@ func (b *Bridge) handle(l *Listener, client net.Conn) {
 
 var tokenRe = regexp.MustCompile(`(?i)(token=)[^&\s]+`)
 
-func (b *Bridge) onRequest(method, path string) {
+func (b *Bridge) onRequest(port int, method, path string) {
 	b.lastActivity.Store(time.Now().Unix())
 	clean := tokenRe.ReplaceAllString(path, "${1}***")
-	if method == "POST" && bytes.HasPrefix([]byte(path), []byte("/api/send")) {
+	if method == "POST" && (strings.HasPrefix(path, "/api/send") || strings.HasPrefix(path, "/alert")) {
 		b.alertsSent.Add(1)
 		b.changed()
 	}
-	b.logger.Printf("Game → Lumia: %s %s", method, clean)
+	b.logger.Printf("Game → streaming PC :%d  %s %s", port, method, clean)
 }
 
 func writeHTTPError(w io.Writer, msg string) {
 	body := msg + "\n"
-	fmt.Fprintf(w, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	fmt.Fprintf(w, "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 }
 
 var requestLineRe = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD) (/\S*) HTTP/1\.[01]\r?$`)
@@ -244,31 +287,50 @@ func (s *sniffer) Read(p []byte) (int, error) {
 	return n, err
 }
 
-type Status struct {
-	State          string `json:"state"`
-	Message        string `json:"message"`
-	StreamingPC    string `json:"streamingPc"`
-	LumiaUp        bool   `json:"lumiaUp"`
-	LatencyMs      int64  `json:"latencyMs"`
-	HTTPListening  bool   `json:"httpListening"`
-	HTTPSListening bool   `json:"httpsListening"`
-	BindError      string `json:"bindError"`
-	Active         int64  `json:"activeConnections"`
-	Total          int64  `json:"totalConnections"`
-	Alerts         int64  `json:"alertsSent"`
-	LastActivity   int64  `json:"lastActivity"`
+type PortState struct {
+	Port      int    `json:"port"`
+	Label     string `json:"label"`
+	Listening bool   `json:"listening"`
+	Remote    string `json:"remote"`
+	Error     string `json:"error"`
 }
 
-func (b *Bridge) listenerState() (httpOK, httpsOK bool, bindErr string) {
-	b.http.mu.Lock()
-	httpOK = b.http.listeners != nil
-	bindErr = b.http.bindErr
-	b.http.mu.Unlock()
-	b.https.mu.Lock()
-	httpsOK = b.https.listeners != nil
-	if bindErr == "" {
-		bindErr = b.https.bindErr
+type Status struct {
+	State        string      `json:"state"`
+	Message      string      `json:"message"`
+	StreamingPC  string      `json:"streamingPc"`
+	LumiaUp      bool        `json:"lumiaUp"`
+	LatencyMs    int64       `json:"latencyMs"`
+	Ports        []PortState `json:"ports"`
+	BindError    string      `json:"bindError"`
+	Active       int64       `json:"activeConnections"`
+	Total        int64       `json:"totalConnections"`
+	Alerts       int64       `json:"alertsSent"`
+	LastActivity int64       `json:"lastActivity"`
+}
+
+// portStates lists every wanted port; remote holds the plugin's view from the last ping
+// ("up", "down", "not allowed" or "" when unknown).
+func (b *Bridge) portStates(remote map[int]string) ([]PortState, string) {
+	want := desiredRoutes(b.store.Get())
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]PortState, 0, len(want))
+	firstErr := ""
+	for port, r := range want {
+		_, ok := b.bound[port]
+		ps := PortState{Port: port, Label: r.label(), Listening: ok, Error: b.bindErrs[port]}
+		if strings.HasPrefix(r.Target, "port:") {
+			ps.Remote = remote[port]
+		}
+		out = append(out, ps)
 	}
-	b.https.mu.Unlock()
-	return
+	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	for _, ps := range out {
+		if ps.Error != "" {
+			firstErr = ps.Error
+			break
+		}
+	}
+	return out, firstErr
 }

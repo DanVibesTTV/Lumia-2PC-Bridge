@@ -1,0 +1,5 @@
+node_modules/
+dist/
+bridge/lumiabridge
+bridge/*.exe
+bridge/go.local.*
