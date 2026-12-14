@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"io"
 	"os"
 	"path/filepath"
@@ -58,6 +61,7 @@ type Monitor struct {
 	status Status
 	kick   chan struct{}
 	notify func(Status)
+	remote map[int]string
 }
 
 func NewMonitor(b *Bridge) *Monitor {
@@ -78,10 +82,13 @@ func (m *Monitor) Run() {
 	for {
 		cfg := m.bridge.store.Get()
 		st := Status{}
+		var res, lastRes PingResult
+		var err error = errors.New("not configured")
 		if !cfg.Ready() {
 			st.State, st.Message = "setup", "Not set up yet — open the settings to pair with your streaming PC."
 		} else {
-			res, err := ping(cfg)
+			res, err = ping(cfg)
+			lastRes = res
 			st.StreamingPC = cfg.Host
 			switch {
 			case err != nil:
@@ -91,12 +98,35 @@ func (m *Monitor) Run() {
 				st.StreamingPC = res.Name + " (" + cfg.Host + ")"
 			default:
 				st.State, st.Message = "ok", fmt.Sprintf("Connected to Lumia Stream on %s.", res.Name)
+				if res.Extra == nil && len(cfg.ExtraPorts) > 0 {
+					st.State = "warn"
+					st.Message = fmt.Sprintf("Connected to %s, but its 2-PC Bridge plugin is older than 1.1 and can't forward extra ports. Update the plugin in Lumia.", res.Name)
+				} else if blocked := notAllowed(cfg, res); len(blocked) > 0 {
+					st.State = "warn"
+					st.Message = fmt.Sprintf("Connected to %s, but the plugin there doesn't allow port %s. Add it to \"Extra Ports Games May Reach\" in the 2-PC Bridge plugin settings.", res.Name, strings.Join(blocked, ", "))
+				}
 				st.StreamingPC = res.Name + " (" + cfg.Host + ")"
 				st.LumiaUp = true
 				st.LatencyMs = res.Latency
 			}
 		}
+		remote := map[int]string{}
+		if err == nil {
+			for _, p := range cfg.ExtraPorts {
+				switch up, known := lastRes.Extra[p]; {
+				case lastRes.Extra == nil:
+					remote[p] = "plugin too old"
+				case !known:
+					remote[p] = "not allowed"
+				case up:
+					remote[p] = "up"
+				default:
+					remote[p] = "down"
+				}
+			}
+		}
 		m.mu.Lock()
+		m.remote = remote
 		m.status.State, m.status.Message, m.status.StreamingPC = st.State, st.Message, st.StreamingPC
 		m.status.LumiaUp, m.status.LatencyMs = st.LumiaUp, st.LatencyMs
 		m.mu.Unlock()
@@ -114,10 +144,12 @@ func (m *Monitor) Run() {
 }
 
 func (m *Monitor) refreshLocal() {
-	httpOK, httpsOK, bindErr := m.bridge.listenerState()
 	m.mu.Lock()
-	m.status.HTTPListening = httpOK
-	m.status.HTTPSListening = httpsOK
+	remote := m.remote
+	m.mu.Unlock()
+	ports, bindErr := m.bridge.portStates(remote)
+	m.mu.Lock()
+	m.status.Ports = ports
 	m.status.BindError = bindErr
 	m.status.Active = m.bridge.activeConns.Load()
 	m.status.Total = m.bridge.totalConns.Load()
@@ -143,4 +175,17 @@ func (m *Monitor) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.effective()
+}
+
+func notAllowed(c Config, res PingResult) []string {
+	var out []string
+	for _, p := range c.ExtraPorts {
+		if res.Extra == nil {
+			continue
+		}
+		if _, ok := res.Extra[p]; !ok {
+			out = append(out, strconv.Itoa(p))
+		}
+	}
+	return out
 }

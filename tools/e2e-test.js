@@ -38,11 +38,11 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const s = dgram.createSocket("udp4"); s.on("message", m => { s.close(); resolve(JSON.parse(m)); });
     s.bind(0, () => s.send("LUMIABRIDGE_DISCOVER/1", 39251, "127.0.0.1")); setTimeout(() => resolve(null), 1500);
   });
-  assert(disc && disc.port === 39250 && disc.lumiaBridge === 1 && !JSON.stringify(disc).includes(settings.pairingKey), "discovery reply without key: " + JSON.stringify(disc));
+  assert(disc && disc.port === 39260 && disc.lumiaBridge === 1 && !JSON.stringify(disc).includes(settings.pairingKey), "discovery reply without key: " + JSON.stringify(disc));
 
   // bridge
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "lb-"));
-  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ host: "127.0.0.1", port: 39250, key: settings.pairingKey.toLowerCase(), localHttpPort: 39231, localHttpsPort: 39232, forwardHttps: true }));
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ host: "127.0.0.1", port: 39260, key: settings.pairingKey.toLowerCase(), localHttpPort: 39231, localHttpsPort: 39232, forwardHttps: true, extraPorts: [] }));
   const bridge = spawn(process.env.BRIDGE_BIN || "../bridge/lumiabridge", ["--headless", "--minimized"], { env: { ...process.env, LUMIA_BRIDGE_HOME: home } });
   let out = ""; bridge.stdout.on("data", d => out += d);
   await sleep(1500);
@@ -80,25 +80,25 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   assert(logs.some(l => l.includes("token=***")) && !logs.some(l => l.includes("SECRET123")), "log redacts token");
 
   // wrong key via UI test endpoint -> descriptive
-  const t = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39250, key: "WRONG" }) })).json();
+  const t = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39260, key: "WRONG" }) })).json();
   assert(!t.ok && t.message.includes("pairing key"), "wrong key explained: " + t.message);
 
   // Lumia down -> warn status
   srv.close(); wss.close(); for (const c of wss.clients) c.terminate(); await sleep(200);
-  const t2 = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39250, key: settings.pairingKey }) })).json();
+  const t2 = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39260, key: settings.pairingKey }) })).json();
   assert(!t2.ok && t2.message.includes("Developer API"), "Lumia down explained: " + t2.message);
   const r502 = await fetch("http://127.0.0.1:39231/api/send", { method: "POST", body: "{}" });
   assert(r502.status === 502, "game gets 502 with reason when Lumia down: " + (await r502.text()).trim());
 
   // brute force block
-  for (let i = 0; i < 5; i++) await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39250, key: "BAD" + i }) });
-  const t3 = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39250, key: settings.pairingKey }) })).json();
+  for (let i = 0; i < 5; i++) await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39260, key: "BAD" + i }) });
+  const t3 = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39260, key: settings.pairingKey }) })).json();
   assert(!t3.ok && t3.message.includes("blocked"), "brute force block: " + t3.message);
 
   // allowlist reject
   plugin._failures.clear();
   settings.allowedClients = "10.0.0.0/8";
-  const t4 = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39250, key: settings.pairingKey }) })).json();
+  const t4 = await (await fetch(`http://${u.host}/api/test`, { method: "POST", headers: { "X-Bridge-Token": token }, body: JSON.stringify({ host: "127.0.0.1", port: 39260, key: settings.pairingKey }) })).json();
   console.log("  (loopback is always allowed) ->", t4.message);
 
   bridge.kill(); await plugin.onunload();

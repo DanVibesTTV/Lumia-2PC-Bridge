@@ -39,6 +39,10 @@ details summary{cursor:pointer;font-weight:600;font-size:15px}
 pre{background:#0c0c11;border-radius:8px;padding:12px;max-height:260px;overflow:auto;font:12px/1.5 Consolas,monospace;color:#c9c9d6;white-space:pre-wrap;margin:10px 0 0}
 .hint{color:var(--muted);font-size:12px;margin-top:6px}
 code{background:#101016;padding:1px 5px;border-radius:4px}
+.ports{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--muted)}
+.pill b{color:var(--text)}
+.pill.ok{border-color:#2ecc7166}.pill.bad{border-color:#ff5d6c88;color:#ffb3ba}.pill.mid{border-color:#f0a03088}
 </style>
 </head>
 <body>
@@ -57,6 +61,7 @@ code{background:#101016;padding:1px 5px;border-radius:4px}
         <span>Alerts forwarded: <b id="stAlerts">0</b></span>
         <span>Last activity: <b id="stLast">–</b></span>
       </div>
+      <div class="ports" id="ports"></div>
     </div>
   </div>
 </section>
@@ -90,6 +95,9 @@ code{background:#101016;padding:1px 5px;border-radius:4px}
       <div><label for="httpsPort">Local HTTPS API port</label><input id="httpsPort" type="number"></div>
     </div>
     <label class="check"><input type="checkbox" id="fwdHttps"> Also forward HTTPS / WSS connections</label>
+    <label for="extraPorts">Extra ports to forward (same number on both PCs, comma-separated)</label>
+    <input id="extraPorts" type="text" placeholder="39250">
+    <p class="hint">39250 = Stream Board Games plugin (game alerts from Megacity Tycoon and other Stream Board Games). Each port must also be listed in the plugin's "Extra Ports Games May Reach" setting on the streaming PC.</p>
     <label class="check" id="autoWrap"><input type="checkbox" id="autostart"> Start the bridge when Windows starts</label>
     <div class="actions"><button class="ghost" id="btnSaveAdv">Save advanced settings</button><span class="msg" id="advMsg"></span></div>
   </details>
@@ -116,12 +124,14 @@ function formConfig() {
   return {...cfg,
     host: $("host").value.trim(), port: Number($("port").value) || 39250, key: $("key").value.trim(),
     localHttpPort: Number($("httpPort").value) || 39231, localHttpsPort: Number($("httpsPort").value) || 39232,
-    forwardHttps: $("fwdHttps").checked};
+    forwardHttps: $("fwdHttps").checked,
+    extraPorts: $("extraPorts").value.split(/[\s,;]+/).map(Number).filter(p => Number.isInteger(p) && p > 0 && p < 65536)};
 }
 function fill(c) {
   cfg = c;
   $("host").value = c.host || ""; $("port").value = c.port; $("key").value = c.key || "";
   $("httpPort").value = c.localHttpPort; $("httpsPort").value = c.localHttpsPort; $("fwdHttps").checked = c.forwardHttps;
+  $("extraPorts").value = (c.extraPorts || []).join(", ");
 }
 function setMsg(el, text, ok) { el.textContent = text; el.className = "msg " + (ok === undefined ? "" : ok ? "ok" : "err"); }
 function ago(ts) {
@@ -138,6 +148,16 @@ async function refresh() {
     $("stActive").textContent = st.activeConnections;
     $("stAlerts").textContent = st.alertsSent;
     $("stLast").textContent = ago(st.lastActivity);
+    $("ports").innerHTML = "";
+    for (const p of st.ports || []) {
+      const el = document.createElement("span");
+      let cls = p.listening ? "ok" : "bad", note = p.listening ? "listening" : "port busy";
+      if (p.listening && p.remote && p.remote !== "up") { cls = p.remote === "down" ? "mid" : "bad"; note = { down: "not answering on streaming PC", "not allowed": "not allowed by plugin", "plugin too old": "plugin needs update" }[p.remote] || p.remote; }
+      else if (p.listening && p.remote === "up") note = "answering";
+      el.className = "pill " + cls; el.title = p.error || "";
+      el.innerHTML = `<b>:${p.port}</b> ${p.label} · ${note}`;
+      $("ports").appendChild(el);
+    }
     const lines = await api("/api/log");
     const log = $("log"); const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
     log.textContent = lines.join("\n");

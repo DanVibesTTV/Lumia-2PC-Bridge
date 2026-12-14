@@ -7,7 +7,8 @@ const crypto = require("crypto");
 const PROTOCOL = "LUMIABRIDGE/1";
 const DISCOVER_REQUEST = "LUMIABRIDGE_DISCOVER/1";
 const DISCOVERY_PORT = 39251;
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
+const LEGACY_PORT = 39250;
 const HANDSHAKE_TIMEOUT_MS = 5000;
 const MAX_HANDSHAKE_BYTES = 512;
 const MAX_FAILURES = 5;
@@ -16,11 +17,12 @@ const BLOCK_MS = 60_000;
 const KEY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 const DEFAULTS = {
-	listenPort: 39250,
+	listenPort: 39260,
 	lumiaApiPort: 39231,
 	lumiaApiHttpsPort: 39232,
 	discoveryEnabled: true,
 	notifyOnConnect: true,
+	extraPorts: "39250",
 };
 
 function generateKey() {
@@ -81,6 +83,15 @@ function isAllowed(rules, address) {
 	});
 }
 
+function parsePorts(text) {
+	return [...new Set(
+		String(text ?? "")
+			.split(/[,\s;]+/)
+			.map((p) => Number(p))
+			.filter((p) => Number.isInteger(p) && p > 0 && p < 65536)
+	)];
+}
+
 function probePort(port, timeoutMs = 1500) {
 	return new Promise((resolve) => {
 		const socket = net.connect({ host: "127.0.0.1", port });
@@ -106,8 +117,31 @@ class TwoPcBridgePlugin extends Plugin {
 	}
 
 	async onload() {
+		await this._migrate();
 		await this._ensureKey();
 		await this._start();
+	}
+
+	async onupdate() {
+		await this._migrate();
+	}
+
+	// 1.0 defaulted to 39250, which the Stream Board Games plugin already uses on the same PC.
+	async _migrate() {
+		if (Number(this.settings?.listenPort) === LEGACY_PORT) {
+			this._applyingKey = true;
+			try {
+				this.updateSettings({ listenPort: DEFAULTS.listenPort });
+			} finally {
+				this._applyingKey = false;
+			}
+			await this.lumia.dashboardLog(`2-PC Bridge: bridge port moved from ${LEGACY_PORT} to ${DEFAULTS.listenPort}. Use ${DEFAULTS.listenPort} in the bridge app on the gaming PC.`, "warn");
+		}
+	}
+
+	_extraPorts() {
+		const raw = this.settings?.extraPorts;
+		return parsePorts(raw === undefined || raw === null ? DEFAULTS.extraPorts : raw);
 	}
 
 	async onunload() {
@@ -290,22 +324,24 @@ class TwoPcBridgePlugin extends Plugin {
 		this._failures.delete(address);
 
 		if (target === "ping") {
-			const up = await probePort(Number(this._cfg("lumiaApiPort")));
-			socket.end(`OK lumia=${up ? "up" : "down"} name=${encodeURIComponent(os.hostname())} version=${VERSION}\n`);
+			const extras = this._extraPorts();
+			const [up, ...extraUp] = await Promise.all([
+				probePort(Number(this._cfg("lumiaApiPort"))),
+				...extras.map((p) => probePort(p)),
+			]);
+			const extraText = extras.map((p, i) => `${p}:${extraUp[i] ? "up" : "down"}`).join(",");
+			socket.end(`OK lumia=${up ? "up" : "down"} name=${encodeURIComponent(os.hostname())} version=${VERSION} extra=${extraText}\n`);
 			return;
 		}
 
-		const ports = {
-			http: Number(this._cfg("lumiaApiPort")),
-			https: Number(this._cfg("lumiaApiHttpsPort")),
-		};
-		const upstreamPort = ports[target];
-		if (!upstreamPort) return reject("bad_target");
+		const upstreamPort = this._resolveTarget(target);
+		if (upstreamPort === null) return reject("bad_target");
+		if (upstreamPort === 0) return reject("port_not_allowed");
 
 		const upstream = net.connect({ host: "127.0.0.1", port: upstreamPort });
 		upstream.setNoDelay(true);
 		upstream.once("error", () => {
-			if (!socket.writableEnded) reject("lumia_unreachable");
+			if (!socket.writableEnded) reject(target === "http" || target === "https" ? "lumia_unreachable" : "port_unreachable");
 		});
 		upstream.once("connect", () => {
 			upstream.removeAllListeners("error");
@@ -316,6 +352,16 @@ class TwoPcBridgePlugin extends Plugin {
 			socket.resume();
 			this._track(socket, upstream, address);
 		});
+	}
+
+	_resolveTarget(target) {
+		if (target === "http") return Number(this._cfg("lumiaApiPort"));
+		if (target === "https") return Number(this._cfg("lumiaApiHttpsPort"));
+		const match = /^port:(\d{1,5})$/.exec(target ?? "");
+		if (!match) return null;
+		const port = Number(match[1]);
+		if (port === Number(this._cfg("listenPort"))) return 0;
+		return this._extraPorts().includes(port) ? port : 0;
 	}
 
 	_track(socket, upstream, address) {

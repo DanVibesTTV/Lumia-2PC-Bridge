@@ -106,16 +106,13 @@ func (u *UI) config(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		old := u.store.Get()
 		if err := u.store.Set(c); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		nc := u.store.Get()
 		u.logger.Printf("Settings saved (streaming PC %s:%d).", nc.Host, nc.Port)
-		if old.LocalHTTPPort != nc.LocalHTTPPort || old.LocalHTTPSPort != nc.LocalHTTPSPort || old.ForwardHTTPS != nc.ForwardHTTPS {
-			u.bridge.Rebind()
-		}
+		u.bridge.Rebind()
 		u.monitor.Kick()
 		writeJSON(w, nc)
 	default:

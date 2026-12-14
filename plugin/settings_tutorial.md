@@ -3,8 +3,9 @@
 1. Copy the **Pairing Key** shown here.
 2. On your gaming PC, start **Lumia 2-PC Bridge** (`LumiaBridge.exe`). Its setup page opens in your browser.
 3. Click **Find streaming PC**, pick this PC, paste the pairing key and click **Save & connect**.
-4. Allow Lumia Stream through Windows Firewall on this PC for **private networks** (TCP 39250, UDP 39251) if Windows asks.
-5. In each game, use the Lumia API token from *this* PC (Settings → Developer API).
+4. Allow Lumia Stream through Windows Firewall on this PC for **private networks** (TCP 39260, UDP 39251) if Windows asks.
+5. Games that also use another Lumia plugin's port (e.g. 39250 for Stream Board Games) need that port under **Extra Ports Games May Reach** here and under **Extra ports to forward** in the bridge app. 39250 is already listed.
+6. In each game, use the Lumia API token from *this* PC (Settings → Developer API).
 
 Games on the gaming PC now reach this Lumia Stream as if it were running locally.
 
