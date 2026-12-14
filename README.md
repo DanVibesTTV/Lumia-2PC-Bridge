@@ -89,7 +89,8 @@ Traffic between the PCs is not encrypted (Lumia's own API on `localhost` isn't e
 | A port pill says *not answering on streaming PC* | The program behind that port (e.g. the Stream Board Games plugin) isn't running on the streaming PC |
 | *pairing key does not match* | Copy the key again from the plugin settings |
 | *Lumia's Developer API is not answering* | Turn on Developer API in Lumia; check the API port in the plugin's Advanced settings |
-| *port 39231 is in use* | Lumia Stream (or another app) is running on the gaming PC. Close it |
+| *port … is used by …* | The bridge names the program holding the port (hover the port label for its full path). Usually it's Lumia Stream running on the gaming PC: close it there |
+| *Windows reserves this port* | The port is in an excluded range (Hyper-V, WSL, Docker). Check with `netsh int ipv4 show excludedportrange protocol=tcp` |
 | *Find streaming PC* finds nothing | UDP 39251 is blocked or the PCs are on different subnets. Type the IP instead |
 
 Logs are in `%APPDATA%\LumiaBridge\bridge.log` (tray → *Open log folder*). In Lumia, the plugin writes to the dashboard log and sets the variables `status`, `gaming_pc` and `active_connections` (Lumia shows them under the plugin's id).

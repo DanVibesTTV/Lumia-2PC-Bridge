@@ -59,6 +59,7 @@ type Bridge struct {
 	mu       sync.Mutex
 	bound    map[int]*portListener
 	bindErrs map[int]string
+	owners   map[int]*PortOwner
 
 	activeConns  atomic.Int64
 	totalConns   atomic.Int64
@@ -75,6 +76,7 @@ func NewBridge(store *ConfigStore, logger *Logger) *Bridge {
 		logger:   logger,
 		bound:    map[int]*portListener{},
 		bindErrs: map[int]string{},
+		owners:   map[int]*PortOwner{},
 		kick:     make(chan struct{}, 1),
 	}
 }
@@ -107,6 +109,7 @@ func (b *Bridge) manage() {
 		for port := range b.bindErrs {
 			if _, ok := want[port]; !ok {
 				delete(b.bindErrs, port)
+				delete(b.owners, port)
 			}
 		}
 		var missing []route
@@ -141,33 +144,54 @@ func (b *Bridge) bind(r route) {
 		}
 		lns = append(lns, ln)
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	var owner *PortOwner
 	if firstErr != nil {
 		for _, ln := range lns {
 			ln.Close()
 		}
-		who := "another app"
-		switch r.label() {
-		case "Lumia API", "Lumia HTTPS API":
-			who = "Lumia Stream (or another app)"
-		case "Stream Board Games plugin":
-			who = "Lumia Stream with the Stream Board Games plugin (or another app)"
-		}
-		msg := fmt.Sprintf("port %d (%s) is in use — is %s running on this PC?", r.Port, r.label(), who)
+		owner = findPortOwner(r.Port)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if firstErr != nil {
+		msg := busyMessage(r, owner, firstErr)
+		b.owners[r.Port] = owner
 		if b.bindErrs[r.Port] != msg {
 			b.logger.Printf("ERROR %s", msg)
+			if owner != nil && owner.Path != "" {
+				b.logger.Printf("      program: %s", owner.Path)
+			}
 			b.bindErrs[r.Port] = msg
 		}
 		return
 	}
 	delete(b.bindErrs, r.Port)
+	delete(b.owners, r.Port)
 	pl := &portListener{route: r, listeners: lns}
 	b.bound[r.Port] = pl
 	b.logger.Printf("Listening for games on localhost:%d (%s)", r.Port, r.label())
 	for _, ln := range lns {
 		go b.acceptLoop(r, ln)
 	}
+}
+
+func busyMessage(r route, owner *PortOwner, err error) string {
+	if owner != nil {
+		hint := "Close it on this PC"
+		switch {
+		case strings.HasPrefix(owner.Name, "Lumia Stream"):
+			hint = "Close Lumia Stream on this PC — in a 2-PC setup it runs on the streaming PC only"
+		case strings.HasPrefix(owner.Name, "another copy"):
+			hint = "Quit the other copy from its tray icon"
+		case owner.PID == 4:
+			hint = "Pick another port, or remove the reservation (netsh http show urlacl)"
+		}
+		return fmt.Sprintf("port %d (%s) is used by %s. %s.", r.Port, r.label(), owner.Short(), hint)
+	}
+	if isAccessDenied(err) {
+		return fmt.Sprintf("port %d (%s) can't be used: %s.", r.Port, r.label(), reservedPortHelp)
+	}
+	return fmt.Sprintf("port %d (%s) is in use by another program on this PC.", r.Port, r.label())
 }
 
 func (b *Bridge) acceptLoop(r route, ln net.Listener) {
@@ -288,11 +312,12 @@ func (s *sniffer) Read(p []byte) (int, error) {
 }
 
 type PortState struct {
-	Port      int    `json:"port"`
-	Label     string `json:"label"`
-	Listening bool   `json:"listening"`
-	Remote    string `json:"remote"`
-	Error     string `json:"error"`
+	Port      int        `json:"port"`
+	Label     string     `json:"label"`
+	Listening bool       `json:"listening"`
+	Remote    string     `json:"remote"`
+	Error     string     `json:"error"`
+	Owner     *PortOwner `json:"owner,omitempty"`
 }
 
 type Status struct {
@@ -319,7 +344,7 @@ func (b *Bridge) portStates(remote map[int]string) ([]PortState, string) {
 	firstErr := ""
 	for port, r := range want {
 		_, ok := b.bound[port]
-		ps := PortState{Port: port, Label: r.label(), Listening: ok, Error: b.bindErrs[port]}
+		ps := PortState{Port: port, Label: r.label(), Listening: ok, Error: b.bindErrs[port], Owner: b.owners[port]}
 		if strings.HasPrefix(r.Target, "port:") {
 			ps.Remote = remote[port]
 		}
