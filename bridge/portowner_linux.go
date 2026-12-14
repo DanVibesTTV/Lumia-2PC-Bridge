@@ -47,7 +47,7 @@ func findPortOwner(port int) *PortOwner {
 		if inodes[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")] {
 			pid, _ := strconv.Atoi(strings.Split(fd, "/")[2])
 			exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-			return describeOwner(pid, exe)
+			return describeOwner(pid, exe, "", nil)
 		}
 	}
 	return nil

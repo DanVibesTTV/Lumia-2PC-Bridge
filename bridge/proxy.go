@@ -183,6 +183,8 @@ func busyMessage(r route, owner *PortOwner, err error) string {
 			hint = "Close Lumia Stream on this PC — in a 2-PC setup it runs on the streaming PC only"
 		case strings.HasPrefix(owner.Name, "another copy"):
 			hint = "Quit the other copy from its tray icon"
+		case hasService(owner.Services, "iphlpsvc"):
+			hint = fmt.Sprintf("Remove the forward in an admin Command Prompt: netsh interface portproxy delete v4tov4 listenaddress=127.0.0.1 listenport=%d (list all with: netsh interface portproxy show all)", r.Port)
 		case owner.PID == 4:
 			hint = "Pick another port, or remove the reservation (netsh http show urlacl)"
 		}

@@ -46,11 +46,14 @@ func TestBusyMessages(t *testing.T) {
 		owner *PortOwner
 		want  []string
 	}{
-		{describeOwner(5120, `C:\Program Files\Lumia Stream\Lumia Stream.exe`), []string{"Lumia Stream (Lumia Stream.exe, PID 5120)", "Close Lumia Stream on this PC"}},
-		{describeOwner(9000, `C:\Tools\LumiaBridge.exe`), []string{"another copy of the 2-PC Bridge app", "Quit the other copy"}},
-		{describeOwner(4, ""), []string{"HTTP.sys", "netsh http show urlacl"}},
-		{describeOwner(1234, ""), []string{"without admin rights (PID 1234)"}},
-		{describeOwner(77, `D:\Games\SomeGame.exe`), []string{"used by SomeGame (SomeGame.exe, PID 77)", "Close it on this PC"}},
+		{describeOwner(5120, `C:\Program Files\Lumia Stream\Lumia Stream.exe`, "", nil), []string{"Lumia Stream (Lumia Stream.exe, PID 5120)", "Close Lumia Stream on this PC"}},
+		{describeOwner(9000, `C:\Tools\LumiaBridge.exe`, "", nil), []string{"another copy of the 2-PC Bridge app", "Quit the other copy"}},
+		{describeOwner(4, "", "", nil), []string{"HTTP.sys", "netsh http show urlacl"}},
+		{describeOwner(1234, "", "", nil), []string{"without admin rights (PID 1234)"}},
+		{describeOwner(4000, "", "svchost.exe", []string{"iphlpsvc"}), []string{"IP Helper service", "svchost.exe, PID 4000", "netsh interface portproxy delete v4tov4 listenaddress=127.0.0.1 listenport=39231"}},
+		{describeOwner(4100, "", "svchost.exe", []string{"Dnscache", "nlasvc"}), []string{"Windows service Dnscache, nlasvc (svchost.exe, PID 4100)"}},
+		{describeOwner(4200, "", "Lumia Stream.exe", nil), []string{"Lumia Stream (Lumia Stream.exe, PID 4200)"}},
+		{describeOwner(77, `D:\Games\SomeGame.exe`, "", nil), []string{"used by SomeGame (SomeGame.exe, PID 77)", "Close it on this PC"}},
 	}
 	for _, c := range cases {
 		msg := busyMessage(r, c.owner, errors.New("bind: address already in use"))

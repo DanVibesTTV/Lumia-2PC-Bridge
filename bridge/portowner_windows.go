@@ -57,7 +57,12 @@ func findPortOwner(port int) *PortOwner {
 			continue
 		}
 		if pid, ok := pidForPort(buf, t.rowSize, t.portOff, t.pidOff, port); ok {
-			return describeOwner(pid, processPath(pid))
+			path := processPath(pid)
+			exe := ""
+			if path == "" {
+				exe = processExeName(pid)
+			}
+			return describeOwner(pid, path, exe, servicesInProcess(pid))
 		}
 	}
 	return nil
@@ -78,6 +83,62 @@ func processPath(pid int) string {
 		return ""
 	}
 	return windows.UTF16ToString(buf[:size])
+}
+
+// processExeName reads the exe name from a process snapshot, which works for every process
+// without admin rights (unlike the full path).
+func processExeName(pid int) string {
+	if pid <= 4 {
+		return ""
+	}
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(snap)
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+		if int(pe.ProcessID) == pid {
+			return windows.UTF16ToString(pe.ExeFile[:])
+		}
+	}
+	return ""
+}
+
+// servicesInProcess lists the running Windows services hosted by a process (e.g. inside svchost.exe).
+func servicesInProcess(pid int) []string {
+	if pid <= 4 {
+		return nil
+	}
+	m, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_ENUMERATE_SERVICE)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseServiceHandle(m)
+	var needed, returned, resume uint32
+	size := uint32(64 * 1024)
+	for i := 0; i < 4; i++ {
+		buf := make([]byte, size)
+		err = windows.EnumServicesStatusEx(m, windows.SC_ENUM_PROCESS_INFO, windows.SERVICE_WIN32, windows.SERVICE_ACTIVE,
+			&buf[0], size, &needed, &returned, &resume, nil)
+		if err == windows.ERROR_MORE_DATA {
+			size = needed + 4096
+			resume = 0
+			continue
+		}
+		if err != nil || returned == 0 {
+			return nil
+		}
+		var out []string
+		for _, svc := range unsafe.Slice((*windows.ENUM_SERVICE_STATUS_PROCESS)(unsafe.Pointer(&buf[0])), returned) {
+			if int(svc.ServiceStatusProcess.ProcessId) == pid {
+				out = append(out, windows.UTF16PtrToString(svc.ServiceName))
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func isAccessDenied(err error) bool {

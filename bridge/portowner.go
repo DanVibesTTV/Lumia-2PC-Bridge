@@ -13,6 +13,8 @@ type PortOwner struct {
 	Exe  string `json:"exe"`
 	Path string `json:"path"`
 	Name string `json:"name"`
+	// Services lists the Windows services running in this process (for svchost.exe).
+	Services []string `json:"services,omitempty"`
 }
 
 var knownPrograms = map[string]string{
@@ -28,14 +30,19 @@ var knownPrograms = map[string]string{
 	"java.exe":             "a Java program",
 }
 
-func describeOwner(pid int, path string) *PortOwner {
-	// Split on both separators so Windows paths read the same in tests on other systems.
-	exe := path[strings.LastIndexAny(path, `\/`)+1:]
-	o := &PortOwner{PID: pid, Path: path, Exe: exe}
-	if path == "" {
-		o.Exe = ""
+// describeOwner names a process from its full path, or from just its exe name when Windows
+// won't give the path without admin rights, plus any services it hosts.
+func describeOwner(pid int, path, exe string, services []string) *PortOwner {
+	if path != "" {
+		// Split on both separators so Windows paths read the same in tests on other systems.
+		exe = path[strings.LastIndexAny(path, `\/`)+1:]
 	}
+	o := &PortOwner{PID: pid, Path: path, Exe: exe, Services: services}
 	switch {
+	case hasService(services, "iphlpsvc"):
+		o.Name = "the Windows IP Helper service (a netsh port forward)"
+	case len(services) > 0:
+		o.Name = "the Windows service " + strings.Join(services, ", ")
 	case pid == 4:
 		o.Name = "Windows (System — a service reserved this port through HTTP.sys)"
 	case o.Exe == "":
@@ -48,6 +55,15 @@ func describeOwner(pid int, path string) *PortOwner {
 		}
 	}
 	return o
+}
+
+func hasService(services []string, name string) bool {
+	for _, s := range services {
+		if strings.EqualFold(s, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *PortOwner) Short() string {
