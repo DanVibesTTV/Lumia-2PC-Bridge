@@ -1,0 +1,6 @@
+{
+  "name": "lumia-2pc-bridge-tests",
+  "private": true,
+  "scripts": { "test": "node e2e-test.js" },
+  "devDependencies": { "ws": "^8.18.0", "@lumiastream/plugin": "^1.0.0" }
+}

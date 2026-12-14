@@ -1,0 +1,102 @@
+{
+	"id": "two_pc_bridge",
+	"name": "2-PC Bridge",
+	"version": "1.0.0",
+	"author": "Lumia 2-PC Bridge contributors",
+	"email": "",
+	"website": "",
+	"repository": "",
+	"description": "Lets games on a separate gaming PC reach this Lumia Stream over your local network. Pair it with the 2-PC Bridge app on the gaming PC and games with built-in Lumia support send their alerts here as if Lumia were running locally.",
+	"license": "MIT",
+	"lumiaVersion": "^9.0.0",
+	"category": "utilities",
+	"keywords": "2pc, two pc, dual pc, bridge, relay, network, lan, games, api",
+	"icon": "icon.png",
+	"changelog": "./CHANGELOG.md",
+	"config": {
+		"settings": [
+			{
+				"key": "pairingKey",
+				"label": "Pairing Key",
+				"type": "text",
+				"defaultValue": "",
+				"helperText": "Type this key into the 2-PC Bridge app on your gaming PC. Leave empty and save to generate a new one.",
+				"section": "Connection",
+				"sectionOrder": 1
+			},
+			{
+				"key": "listenPort",
+				"label": "Bridge Port",
+				"type": "number",
+				"defaultValue": 39250,
+				"min": 1024,
+				"max": 65535,
+				"helperText": "TCP port the gaming PC connects to. Allow it in Windows Firewall for your private network.",
+				"section": "Connection"
+			},
+			{
+				"key": "allowedClients",
+				"label": "Allowed Gaming PCs",
+				"type": "text",
+				"defaultValue": "",
+				"placeholder": "192.168.1.20, 192.168.1.0/24",
+				"helperText": "Optional. Comma-separated IPs or IPv4 ranges (CIDR). Empty allows any device on your network that knows the pairing key.",
+				"section": "Connection"
+			},
+			{
+				"key": "discoveryEnabled",
+				"label": "Let the gaming PC find this PC automatically",
+				"type": "toggle",
+				"defaultValue": true,
+				"helperText": "Answers discovery requests on UDP port 39251. The pairing key is never sent.",
+				"section": "Connection"
+			},
+			{
+				"key": "lumiaApiPort",
+				"label": "Lumia API Port",
+				"type": "number",
+				"defaultValue": 39231,
+				"min": 1,
+				"max": 65535,
+				"helperText": "Only change this if you changed Lumia's API port.",
+				"section": "Advanced",
+				"sectionOrder": 2
+			},
+			{
+				"key": "lumiaApiHttpsPort",
+				"label": "Lumia HTTPS API Port",
+				"type": "number",
+				"defaultValue": 39232,
+				"min": 1,
+				"max": 65535,
+				"helperText": "Used by games that connect over HTTPS / WSS.",
+				"section": "Advanced"
+			},
+			{
+				"key": "notifyOnConnect",
+				"label": "Show a toast when a gaming PC connects",
+				"type": "toggle",
+				"defaultValue": true,
+				"section": "Advanced"
+			}
+		],
+		"settings_tutorial": "./settings_tutorial.md",
+		"variables": [
+			{
+				"name": "status",
+				"description": "Bridge status: listening, stopped or error.",
+				"value": "stopped"
+			},
+			{
+				"name": "gaming_pc",
+				"description": "Address of the gaming PC that connected most recently.",
+				"value": ""
+			},
+			{
+				"name": "active_connections",
+				"description": "Number of open connections from the gaming PC.",
+				"value": 0
+			}
+		]
+	}
+}

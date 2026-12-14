@@ -1,0 +1,11 @@
+{
+	"name": "lumia-two-pc-bridge-plugin",
+	"version": "1.0.0",
+	"private": true,
+	"description": "Lumia Stream plugin that accepts game API traffic from a gaming PC in a 2-PC setup.",
+	"main": "main.js",
+	"license": "MIT",
+	"dependencies": {
+		"@lumiastream/plugin": "^1.0.0"
+	}
+}

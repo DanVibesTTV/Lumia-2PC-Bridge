@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumia 2-PC Bridge</title>
+<style>
+:root{--bg:#121218;--card:#1c1c26;--line:#2c2c3a;--text:#ececf3;--muted:#9a9ab0;--accent:#7c4dff;--ok:#2ecc71;--warn:#f0a030;--err:#ff5d6c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
+.card h2{font-size:15px;margin:0 0 12px}
+.status{display:flex;gap:14px;align-items:flex-start}
+.dot{width:14px;height:14px;border-radius:50%;margin-top:4px;flex:none;background:var(--muted)}
+.dot.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.dot.warn{background:var(--warn)}
+.dot.error{background:var(--err)}
+.stats{display:flex;gap:22px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:13px}
+.stats b{color:var(--text);font-weight:600}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
+input[type=text],input[type=number],input[type=password]{width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:#101016;color:var(--text);font:inherit}
+input:focus{outline:2px solid var(--accent);border-color:transparent}
+.row{display:grid;grid-template-columns:1fr 130px;gap:12px}
+.row3{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+button:disabled{opacity:.5;cursor:default}
+.actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;align-items:center}
+.found{margin-top:12px;display:grid;gap:8px}
+.found button{text-align:left;background:#101016;border:1px solid var(--line);font-weight:400}
+.found button:hover{border-color:var(--accent)}
+.msg{font-size:13px}
+.msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
+.check{display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--text);font-size:14px}
+details summary{cursor:pointer;font-weight:600;font-size:15px}
+pre{background:#0c0c11;border-radius:8px;padding:12px;max-height:260px;overflow:auto;font:12px/1.5 Consolas,monospace;color:#c9c9d6;white-space:pre-wrap;margin:10px 0 0}
+.hint{color:var(--muted);font-size:12px;margin-top:6px}
+code{background:#101016;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>Lumia 2-PC Bridge</h1>
+<p class="sub">Games on this PC talk to <code>localhost:39231</code> as usual. The bridge passes everything on to Lumia Stream on your streaming PC.</p>
+
+<section class="card">
+  <div class="status">
+    <div id="dot" class="dot"></div>
+    <div>
+      <div id="statusMsg">Checking…</div>
+      <div class="stats">
+        <span>Streaming PC: <b id="stPc">–</b></span>
+        <span>Open game connections: <b id="stActive">0</b></span>
+        <span>Alerts forwarded: <b id="stAlerts">0</b></span>
+        <span>Last activity: <b id="stLast">–</b></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Streaming PC</h2>
+  <div class="actions" style="margin-top:0">
+    <button class="ghost" id="btnFind">Find streaming PC</button>
+    <span class="msg" id="findMsg"></span>
+  </div>
+  <div class="found" id="found"></div>
+  <div class="row">
+    <div><label for="host">Address (IP or PC name)</label><input id="host" type="text" placeholder="192.168.1.10"></div>
+    <div><label for="port">Bridge port</label><input id="port" type="number" min="1" max="65535"></div>
+  </div>
+  <label for="key">Pairing key (from the 2-PC Bridge plugin settings in Lumia)</label>
+  <input id="key" type="text" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
+  <div class="actions">
+    <button id="btnSave">Save &amp; connect</button>
+    <button class="ghost" id="btnTest">Test</button>
+    <span class="msg" id="saveMsg"></span>
+  </div>
+  <p class="hint">In your games, use the Lumia API token from the <b>streaming PC</b> (Lumia → Settings → Developer API).</p>
+</section>
+
+<section class="card">
+  <details>
+    <summary>Advanced</summary>
+    <div class="row3">
+      <div><label for="httpPort">Local Lumia API port games use</label><input id="httpPort" type="number"></div>
+      <div><label for="httpsPort">Local HTTPS API port</label><input id="httpsPort" type="number"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="fwdHttps"> Also forward HTTPS / WSS connections</label>
+    <label class="check" id="autoWrap"><input type="checkbox" id="autostart"> Start the bridge when Windows starts</label>
+    <div class="actions"><button class="ghost" id="btnSaveAdv">Save advanced settings</button><span class="msg" id="advMsg"></span></div>
+  </details>
+</section>
+
+<section class="card">
+  <details open>
+    <summary>Activity</summary>
+    <pre id="log"></pre>
+  </details>
+</section>
+<p class="hint">Version __VERSION__</p>
+</main>
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (id) => document.getElementById(id);
+async function api(path, method = "GET", body) {
+  const res = await fetch(path, {method, headers: {"X-Bridge-Token": TOKEN, "Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined});
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+let cfg = {};
+function formConfig() {
+  return {...cfg,
+    host: $("host").value.trim(), port: Number($("port").value) || 39250, key: $("key").value.trim(),
+    localHttpPort: Number($("httpPort").value) || 39231, localHttpsPort: Number($("httpsPort").value) || 39232,
+    forwardHttps: $("fwdHttps").checked};
+}
+function fill(c) {
+  cfg = c;
+  $("host").value = c.host || ""; $("port").value = c.port; $("key").value = c.key || "";
+  $("httpPort").value = c.localHttpPort; $("httpsPort").value = c.localHttpsPort; $("fwdHttps").checked = c.forwardHttps;
+}
+function setMsg(el, text, ok) { el.textContent = text; el.className = "msg " + (ok === undefined ? "" : ok ? "ok" : "err"); }
+function ago(ts) {
+  if (!ts) return "–";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  return s < 60 ? s + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : new Date(ts * 1000).toLocaleTimeString();
+}
+async function refresh() {
+  try {
+    const st = await api("/api/status");
+    $("dot").className = "dot " + (st.state === "setup" ? "" : st.state);
+    $("statusMsg").textContent = st.message;
+    $("stPc").textContent = st.streamingPc || "–";
+    $("stActive").textContent = st.activeConnections;
+    $("stAlerts").textContent = st.alertsSent;
+    $("stLast").textContent = ago(st.lastActivity);
+    const lines = await api("/api/log");
+    const log = $("log"); const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.textContent = lines.join("\n");
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  } catch (e) { $("statusMsg").textContent = "The bridge app is not running."; $("dot").className = "dot error"; }
+}
+$("btnFind").onclick = async () => {
+  setMsg($("findMsg"), "Searching your network…"); $("btnFind").disabled = true; $("found").innerHTML = "";
+  try {
+    const list = await api("/api/discover");
+    if (!list.length) setMsg($("findMsg"), "Nothing found. Is the 2-PC Bridge plugin enabled in Lumia, and allowed through the streaming PC's firewall? You can also type the address.", false);
+    else setMsg($("findMsg"), "Pick your streaming PC:");
+    for (const d of list) {
+      const b = document.createElement("button");
+      b.textContent = `${d.name} — ${d.host}:${d.port}`;
+      b.onclick = () => { $("host").value = d.host; $("port").value = d.port; $("key").focus(); };
+      $("found").appendChild(b);
+    }
+  } catch (e) { setMsg($("findMsg"), e.message, false); }
+  $("btnFind").disabled = false;
+};
+$("btnTest").onclick = async () => {
+  setMsg($("saveMsg"), "Testing…");
+  try { const r = await api("/api/test", "POST", formConfig()); setMsg($("saveMsg"), r.message, r.ok); }
+  catch (e) { setMsg($("saveMsg"), e.message, false); }
+};
+$("btnSave").onclick = async () => {
+  setMsg($("saveMsg"), "Saving…");
+  try {
+    fill(await api("/api/config", "POST", formConfig()));
+    const r = await api("/api/test", "POST", cfg); setMsg($("saveMsg"), r.ok ? "Saved. " + r.message : "Saved, but: " + r.message, r.ok);
+    refresh();
+  } catch (e) { setMsg($("saveMsg"), e.message, false); }
+};
+$("btnSaveAdv").onclick = async () => {
+  try {
+    fill(await api("/api/config", "POST", formConfig()));
+    await api("/api/autostart", "POST", {Enabled: $("autostart").checked});
+    setMsg($("advMsg"), "Saved.", true); refresh();
+  } catch (e) { setMsg($("advMsg"), e.message, false); }
+};
+(async () => {
+  fill(await api("/api/config"));
+  const a = await api("/api/autostart");
+  if (!a.supported) $("autoWrap").style.display = "none"; else $("autostart").checked = a.enabled;
+  refresh(); setInterval(refresh, 2000);
+})();
+</script>
+</body>
+</html>
