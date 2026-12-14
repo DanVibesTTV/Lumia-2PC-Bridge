@@ -28,6 +28,10 @@ jobs:
         working-directory: bridge
         run: go mod tidy
 
+      - name: Unit tests
+        working-directory: bridge
+        run: go test ./...
+
       - name: Build bridge (Windows)
         working-directory: bridge
         env:

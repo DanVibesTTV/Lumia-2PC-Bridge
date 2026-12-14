@@ -42,6 +42,8 @@ code{background:#101016;padding:1px 5px;border-radius:4px}
 .ports{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .pill{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--muted)}
 .pill b{color:var(--text)}
+.porthelp{margin-top:8px;font-size:13px;color:#ffb3ba}
+.porthelp div{margin-top:4px}
 .pill.ok{border-color:#2ecc7166}.pill.bad{border-color:#ff5d6c88;color:#ffb3ba}.pill.mid{border-color:#f0a03088}
 </style>
 </head>
@@ -62,6 +64,7 @@ code{background:#101016;padding:1px 5px;border-radius:4px}
         <span>Last activity: <b id="stLast">–</b></span>
       </div>
       <div class="ports" id="ports"></div>
+      <div class="porthelp" id="portHelp"></div>
     </div>
   </div>
 </section>
@@ -152,11 +155,18 @@ async function refresh() {
     for (const p of st.ports || []) {
       const el = document.createElement("span");
       let cls = p.listening ? "ok" : "bad", note = p.listening ? "listening" : "port busy";
+      if (!p.listening && p.owner) note = "used by " + (p.owner.exe ? `${p.owner.name} (${p.owner.exe}, PID ${p.owner.pid})` : p.owner.name);
       if (p.listening && p.remote && p.remote !== "up") { cls = p.remote === "down" ? "mid" : "bad"; note = { down: "not answering on streaming PC", "not allowed": "not allowed by plugin", "plugin too old": "plugin needs update" }[p.remote] || p.remote; }
       else if (p.listening && p.remote === "up") note = "answering";
-      el.className = "pill " + cls; el.title = p.error || "";
+      el.className = "pill " + cls; el.title = [p.error, p.owner && p.owner.path].filter(Boolean).join("\n");
       el.innerHTML = `<b>:${p.port}</b> ${p.label} · ${note}`;
       $("ports").appendChild(el);
+    }
+    const busy = (st.ports || []).filter(p => p.error);
+    $("portHelp").innerHTML = "";
+    for (const p of busy) {
+      if (st.message.includes(p.error)) continue;
+      const d = document.createElement("div"); d.textContent = p.error; $("portHelp").appendChild(d);
     }
     const lines = await api("/api/log");
     const log = $("log"); const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;

@@ -6,7 +6,7 @@ import (
 	"os"
 )
 
-var appVersion = "1.1.0"
+var appVersion = "1.2.0"
 
 func main() {
 	headless := flag.Bool("headless", false, "run without a tray icon (logs to the console)")
