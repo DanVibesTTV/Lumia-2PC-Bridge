@@ -22,12 +22,12 @@ Each forwarded port keeps its number: a game talking to `localhost:39250` on the
 
 ### Streaming PC (where Lumia Stream runs)
 1. Make sure Lumia's **Developer API** is turned on (Lumia → Settings → Developer API) and note the API token.
-2. Install `two_pc_bridge.lumiaplugin` in Lumia and enable it.
+2. Install the **2-PC Bridge** plugin from the Lumia plugin marketplace, or `two_pc_bridge.lumiaplugin` from the [latest release](https://github.com/DanVibesTTV/Lumia-2PC-Bridge/releases/latest), and enable it.
 3. Open the plugin's settings and copy the **Pairing Key**.
 4. When Windows asks, allow Lumia Stream on **private networks**. If you don't get a prompt, add inbound rules for **TCP 39260** and **UDP 39251** (Private profile only).
 
 ### Gaming PC
-1. Run `LumiaBridge.exe`. Its settings page opens in your browser and a tray icon appears.
+1. Download [`LumiaBridge.exe`](https://github.com/DanVibesTTV/Lumia-2PC-Bridge/releases/latest/download/LumiaBridge.exe) from the [latest release](https://github.com/DanVibesTTV/Lumia-2PC-Bridge/releases/latest) and run it. Its settings page opens in your browser and a tray icon appears.
 2. Click **Find streaming PC**, pick yours (or type its IP), paste the pairing key, and click **Save & connect**. The status dot turns green.
 3. In each game, enter the Lumia **API token from the streaming PC**.
 4. Optional: enable **Start with Windows** in the tray menu.
